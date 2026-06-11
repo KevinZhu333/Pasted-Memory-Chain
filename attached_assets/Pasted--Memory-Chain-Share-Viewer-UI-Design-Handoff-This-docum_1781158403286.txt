@@ -1,0 +1,958 @@
+# Memory Chain Share Viewer UI Design Handoff
+
+This document is a self-contained implementation brief for improving the Memory Chain B protected share viewer UI. It is intended for another AI builder or engineer to implement without needing the original issue text, product docs, visual reference files, or cross-repo specs.
+
+## Product Summary
+
+Memory Chain B is a protected, read-only viewer for shared Cowork/Hermes sessions. Cowork A creates a share snapshot, publishes a JSONL session file and registered files into a shared mount, and asks Memory Chain B to generate a schema-v3 chain. Memory Chain B renders that chain as a reviewable timeline, lets the user inspect each round's raw conversation, previews only files registered in the chain, and delegates Continue back to Cowork A.
+
+The viewer must feel like a focused inspection workspace rather than a marketing page. The first screen should be the usable Memory Chain viewer or an actionable state screen. The UI should communicate three things immediately:
+
+- This is a protected, read-only snapshot.
+- Each round is a navigable Memory Chain node.
+- Files and Continue actions are scoped to this shared chain.
+
+Do not change backend behavior, API contracts, status enums, schema fields, auth behavior, file-preview security, or Cowork DB behavior.
+
+## Target User
+
+Primary user: a Cowork user who received or opened a protected shared session and wants to understand the conversation history quickly before continuing work in Cowork A.
+
+Secondary user: the original share owner or reviewer who needs to verify what was shared, inspect referenced/generated files, copy the share link, retry Memory Chain generation if it failed, or continue from a specific round.
+
+User expectations:
+
+- They may not know how Memory Chain generation works.
+- They need strong confidence that the snapshot is read-only and files are scoped.
+- They need to move between overview, rounds, raw conversation, and files without losing context.
+- They need clear feedback when the share is still generating, unavailable, missing, unauthorized, or retrying.
+
+## Primary Use Cases
+
+1. Review a generated share
+   - User opens `/shares/:shareId`.
+   - Viewer loads latest chain.
+   - User scans session metrics and timeline.
+   - User opens a round and reads raw user/assistant content.
+
+2. Inspect registered files
+   - User opens a round.
+   - User selects a referenced or generated file chip.
+   - Viewer opens a file preview panel.
+   - Text/Markdown/HTML/image files preview in place; unavailable or unsupported files show clear states.
+
+3. Continue from a round
+   - User clicks Continue on a timeline card.
+   - Viewer calls Cowork A through same-origin `/api/shares/:shareId/continue`.
+   - Button enters a disabled "Continuing..." state.
+   - On success, browser navigates to Cowork A canonical session URL.
+   - On failure, an inline action alert appears without losing current viewer state.
+
+4. Handle generation states
+   - Viewer first requests `latest`.
+   - If latest is not ready, viewer checks B status.
+   - If needed, viewer checks A memory-status.
+   - Pending/generating/publishing states show a processing panel and poll.
+   - Failed/unavailable states show retry when allowed.
+   - Missing/unauthorized states are visually distinct and do not imply generation failure.
+
+5. Copy or leave the viewer
+   - User clicks Copy link and receives temporary success/failure feedback.
+   - User clicks Back and returns to trusted Cowork return target, referrer, or default Cowork origin.
+
+## Visual Style Direction
+
+Use a warm, editorial inspection-workspace style: cream background, white/soft ivory panels, warm terracotta primary actions, restrained green/teal processing and success states, deep red error states, subtle borders, and light shadows. The visual result should feel trustworthy, quiet, and operational.
+
+Concrete style guidance:
+
+- Background: warm off-white/cream, approximately `#f8f5ef`.
+- Primary surface: white or near-white, approximately `#ffffff` / `#fcfaf7`.
+- Border: warm low-contrast beige, approximately `#e5d9c8`.
+- Text primary: near charcoal, approximately `#1f2933`.
+- Body text: warm dark gray, approximately `#3c3a36`.
+- Muted text: brown-gray, approximately `#7b7167`.
+- Primary action: terracotta, approximately `#c96f3d`; hover `#a9582f`.
+- Ready/success: green, approximately `#5a9a68`.
+- Processing: teal, approximately `#4c8277`.
+- Warning: amber/brown, approximately `#9c6b16`.
+- Failed/error: red clay, approximately `#b3423f`.
+- Locked/unauthorized: warm gray, approximately `#6c6258`.
+
+Typography:
+
+- Use existing CSS font tokens where possible.
+- Display headings may use the existing serif display stack.
+- Body and controls should use the existing sans stack.
+- Metadata, hashes, registered paths, and IDs should use the existing monospace stack.
+- Do not use negative letter spacing. Keep letter spacing at `0` except tiny uppercase labels may use up to `0.05em`.
+
+Shape and depth:
+
+- Cards and panels: 8px radius preferred; current repo uses 6px, 8px, and 12px tokens. Use 8px for most controls/cards and 12px only for large viewer surfaces if already established.
+- Avoid decorative gradient blobs, ornamental backgrounds, or marketing hero sections.
+- Shadows should be subtle: one small hairline shadow plus one soft ambient shadow. Avoid heavy drop shadows.
+- Panels should feel like tools on a canvas, not nested cards inside cards.
+
+## Information Architecture
+
+The viewer has two high-level modes:
+
+1. Chain ready mode
+   - Top bar
+   - Timeline workspace
+   - Overview inspector when no round is active
+   - Raw conversation panel when a round is active
+   - File preview panel when a file is active
+
+2. Non-ready state mode
+   - Top bar
+   - Centered state panel for loading, processing, failed, unavailable, missing, or unauthorized
+
+Ready mode workspace structure:
+
+- Left/main: Memory Chain timeline.
+- Right in overview mode: Share overview inspector.
+- Right in conversation mode: Raw conversation panel.
+- Far right in file mode: File preview panel; raw conversation remains visible beside it on desktop.
+
+State precedence:
+
+1. If chain loaded: show ready workspace.
+2. If loading: show loading state.
+3. If B reports pending/generating: show processing state with polling.
+4. If A reports publishing/pending/generating: show processing state with polling.
+5. If generated/ready but latest still unavailable: show generated state with refresh/poll-friendly copy.
+6. If failed/unavailable: show error state and Retry when permitted.
+7. If 401/403: show unauthorized/locked state.
+8. If 404 with no useful status: show missing state.
+
+## Page-by-Page Layout
+
+### 1. Ready Overview Page
+
+Route/state:
+
+- `/shares/:shareId` when latest chain is available.
+- Demo mode without shareId may use `sample-chain.json`, but share actions that require A should be hidden or disabled.
+
+Desktop layout:
+
+- Top bar fixed at the top of the app flow, height 56px.
+- Workspace starts below top bar and fills remaining viewport.
+- Overview mode uses a two-column layout:
+  - Main timeline: fluid width.
+  - Right overview inspector: 336px default width.
+  - Column gap: 24px.
+  - Workspace padding: 48px top, 64px left/right, 64px bottom on wide screens.
+- Inspector should be sticky with `top: 88px` on desktop.
+- Main overview timeline should use normal page flow with no visible internal vertical scrollbar between the timeline and inspector.
+
+Content order:
+
+1. Viewer header inside main timeline:
+   - H1: "Memory Chain"
+   - Subtitle: "Read-only snapshot - {roundCount} rounds - Shared session"
+   - Ready status chip on the right.
+2. Protected note:
+   - Shield/lock visual.
+   - Text: "You are viewing a protected, read-only snapshot of a shared Cowork session. Files are limited to this chain."
+3. Inline action alert if Continue/Retry action fails.
+4. Timeline cards.
+5. Empty timeline state if `nodes.length === 0`.
+
+Overview inspector sections:
+
+1. Protected snapshot summary
+   - Kicker: "Protected snapshot"
+   - Title: "Review the shared Memory Chain"
+   - Body: "Open a round to inspect the raw conversation, then preview only files registered to this chain."
+   - Metrics row: Rounds, Files, Hash.
+   - Minimum card height: about 236px on desktop so metrics never escape the card.
+   - Metric boxes: 3 columns, 76px min height, 10-12px gap.
+   - Hash value truncates with ellipsis, full hash in `title`.
+2. Session details
+   - Session ID, Generated timestamp, Rounds, Workspace, Source hash.
+   - Use `dl` structure.
+3. Key session points
+   - Up to 3 derived points.
+   - Each item: small label such as Decision, Goal, Plan, Information; one-line text.
+4. Latest round
+   - Round number, compact user question, compact assistant summary.
+5. Registered files
+   - Up to 7 unique files by path.
+   - Each file is a button, not passive text.
+   - Shows file name and media label.
+   - Shows `+N more registered files` when more than 7.
+   - Shows referenced/generated totals.
+
+### 2. Ready Conversation Page
+
+Triggered by clicking a timeline card or loading a valid hash such as `#round=node-0004`.
+
+Desktop layout:
+
+- Timeline remains visible on the left.
+- Raw conversation panel opens on the right.
+- Conversation panel default width: 760px.
+- Conversation panel min/max: 520px/1040px.
+- Timeline min width: 300px.
+- Workspace gap: 18px.
+- Panels scroll independently; body should not horizontally overflow.
+
+Raw conversation panel:
+
+- Header height should be compact but allow two rows:
+  - Title: "Raw conversation" + "Round N"
+  - Subtitle: `Node node-000N - final response and registered files`
+  - Navigation controls: Previous, Next.
+  - Close button.
+- Close button should look like a small OS-style window close control:
+  - 28px square or circular hit target.
+  - Visible `x` or icon centered.
+  - Hover background should be subtle red or warm gray.
+  - Must have `aria-label="Close raw conversation"`.
+- Body scrolls.
+- User message:
+  - Avatar "U".
+  - Metadata row: User / Round N.
+  - Bubble with `user_question`, resolving known `@file:<id>` to `@filename`.
+- Assistant message:
+  - Avatar "AI".
+  - Metadata row: Assistant response / Verified context.
+  - Markdown-rendered `assistant_response`.
+  - Empty response fallback: "No assistant response was captured for this round."
+- File sections:
+  - Referenced context.
+  - Generated files.
+  - Each section shows count label.
+  - Empty section: "No files in this section."
+  - File chips are buttons with `aria-pressed` when active and `title` containing registered path.
+
+### 3. Ready File Preview Page
+
+Triggered by selecting a file from the overview inspector or raw conversation panel, or by loading a valid hash such as `#round=node-0004&file=%2Ffiles%2Fdashboard.html`.
+
+Desktop layout:
+
+- Timeline left.
+- Raw conversation middle if a round is active.
+- File preview right.
+- In file mode:
+  - Timeline flex-basis about 300px, min 260px.
+  - Raw conversation width default 520px, min/max 420px/760px.
+  - File preview width default 560px, min/max 420px/840px.
+  - Each panel has its own scroll area.
+
+File preview panel:
+
+- Header:
+  - File kind chip/icon: `MD`, `TEXT`, `HTML`, `IMG`, or fallback.
+  - File name, ellipsized if too long.
+  - Media type or "registered file".
+  - File kind label.
+  - Close button with `aria-label="Close file preview"`.
+- Scope note:
+  - Lock icon.
+  - Text: "Limited to this protected Memory Chain".
+- Metadata strip:
+  - Label: "Registered path".
+  - Monospace code with registered path.
+  - Long paths ellipsize but full path remains available in `title`.
+- Preview body:
+  - Markdown: render via existing Markdown component.
+  - Text: render in `pre.text-preview`.
+  - HTML: render in iframe with `sandbox=""`.
+  - Image: render with bounded object-fit and error fallback.
+  - Other/binary: message "Preview is not available for this file type."
+
+### 4. Loading/Processing State Page
+
+Shown when latest is not ready and the viewer is waiting on B or A status.
+
+Layout:
+
+- Top bar remains visible.
+- Centered state panel: max width 560px, padding 32px, radius 12px, subtle border/shadow.
+- State icon/orb: 42px.
+- Status chip above title.
+- Title and description below.
+- Actions row: Back, Copy link, Retry only when retryable.
+
+Processing copy:
+
+- Pending/publishing/generating should use a processing tone.
+- Use plain language: "Memory Chain is being prepared" or "Memory Chain is generating".
+- Include one sentence explaining automatic refresh: "This page will refresh automatically while the snapshot is being prepared."
+- Poll every 5 seconds while the current viewer state is polling.
+
+### 5. Failed/Unavailable/Missing/Unauthorized State Page
+
+Use the same centered state panel pattern with distinct tones:
+
+- Failed: red failed tone. Show Retry if A says retry is allowed.
+- Unavailable: warning or failed tone depending detail. Show Retry if allowed.
+- Missing: neutral/warning tone. Do not show Retry unless memory-status explicitly allows retry.
+- Unauthorized: locked tone. Primary action should be Back/Login depending existing route behavior; do not show chain details.
+
+Error detail:
+
+- Show a short human-readable detail if available.
+- Keep raw backend error bodies out of the primary title.
+- If action retry fails, show inline action alert above state actions.
+
+## Component-by-Component Breakdown
+
+### `App`
+
+Responsibilities:
+
+- Load chain using the existing `latest -> status -> memory-status` sequence.
+- Own active node, active file, action error, copy state, retrying state, continuing round, and panel widths.
+- Maintain hash state:
+  - `#round=node-0004`
+  - `#round=node-0004&file=/files/example.md`
+  - `#file=/files/example.md`
+- Listen to `hashchange` after the chain loads.
+- Validate hash node/file against the loaded chain.
+- Clear invalid node/file hashes back to overview.
+- Keep panel widths in React state only; do not persist to localStorage/sessionStorage.
+
+Implementation notes:
+
+- Preserve `POLL_INTERVAL_MS = 5000`.
+- Preserve panel min/max values unless a visual fix requires minor tuning.
+- Preserve `continueShare`, `coworkSessionUrl`, `canonicalShareUrl`, `trustedCoworkReturnUrl`, and retry helpers.
+- Do not introduce new API routes.
+
+### `TopBar`
+
+Purpose:
+
+- Global viewer navigation and status.
+
+Required content:
+
+- Left: brand mark, "Memory Chain", session chip, rounds/protected label.
+- Center: status chip.
+- Right: Back button, Copy link button.
+
+Sizing:
+
+- Height: 56px.
+- Padding: 8px 24px.
+- Three-column grid: left min 160px, center flex, right min 220px.
+- On narrow screens, wrap or stack without overlapping; Copy and Back remain reachable.
+
+Behavior:
+
+- Back navigates to trusted Cowork return URL.
+- Copy writes canonical share URL to clipboard.
+- Copy label changes:
+  - Idle: "Copy link"
+  - Success: "Link copied" for about 1600ms.
+  - Failure: "Could not copy link" for about 2200ms.
+
+### `Timeline`
+
+Purpose:
+
+- Vertical list of Memory Chain nodes.
+
+Layout:
+
+- A subtle vertical rail.
+- Node cards aligned with markers.
+- Gap between cards: 16px to 18px.
+- Left rail gutter: about 44px to 56px.
+- Bottom padding: at least 48px so the last card is not flush with viewport.
+
+Behavior:
+
+- Maps every chain node to a `NodeCard`.
+- Active node receives visible selected state.
+- Continue is passed only when `shareId` exists.
+
+### `NodeCard`
+
+Purpose:
+
+- Scan-friendly summary of one round.
+
+Required content:
+
+- Round label: `Round N`.
+- File badge if referenced + generated file count > 0.
+- User question as title.
+- Assistant summary as compact one-line/short summary.
+- Continue button when share mode is active.
+
+Sizing:
+
+- Card padding: 16px.
+- Card radius: 8px.
+- Title line height: 20px to 24px.
+- Summary line height: 18px to 20px.
+- Footer top margin: 12px.
+- Continue button height: 32px to 36px.
+
+Summary rule:
+
+- `assistant_summary` must be visually compact and should display no more than 50 characters in node cards.
+- If longer than 50 chars, truncate and append `...`.
+- Full assistant response belongs in `RawChatPanel`, not the card.
+
+Behavior:
+
+- Whole card is clickable and keyboard-activatable.
+- `Enter` and `Space` open the round.
+- Continue button stops propagation and does not also open/close the card.
+- Continue button disabled while that round is continuing.
+
+### `OverviewPanel`
+
+Purpose:
+
+- Snapshot-level inspector when no round is active.
+
+Required sections and behavior are defined in "Ready Overview Page".
+
+Sizing:
+
+- Desktop width default: 336px.
+- Min/max with resize: 300px/520px.
+- Section gap: 16px.
+- Card padding: 16px to 18px.
+- Metrics grid gap: 10px to 12px.
+
+### `RawChatPanel`
+
+Purpose:
+
+- Full raw conversation for the active node.
+
+Sizing:
+
+- Desktop conversation-only default width: 760px.
+- File mode middle width default: 520px.
+- Header padding: 16px.
+- Body padding: 16px.
+- Message gap: 16px.
+- Avatar: 32px.
+- Message bubble padding: 12px to 14px.
+
+Behavior:
+
+- Previous disabled when there is no previous node.
+- Next disabled when there is no next node.
+- Previous/Next update active node and hash.
+- Closing clears active node and file, returning to overview.
+- File chip selection opens the file preview and updates hash.
+
+### `FilePreviewPanel`
+
+Purpose:
+
+- Secure preview for a registered chain file only.
+
+Sizing:
+
+- Default desktop width: 560px.
+- Min/max: 420px/840px.
+- Header padding: 14px to 16px.
+- Metadata strip padding: 10px 14px.
+- Preview body padding: 16px.
+- HTML iframe and image preview should fill available width and height without overflowing.
+
+Behavior:
+
+- Text and Markdown fetch from the existing file URL and show loading/error states.
+- HTML uses direct iframe `src` and `sandbox=""`.
+- Image uses `img`; failed load switches to error message.
+- Other files show unsupported preview message.
+- Closing clears only active file, preserving active node if present.
+
+### `ResizeHandle`
+
+Purpose:
+
+- Desktop-only left-edge resizing for overview, raw conversation, and file preview panels.
+
+Behavior:
+
+- Use pointer drag.
+- Use keyboard support:
+  - ArrowLeft/ArrowRight adjust width.
+  - Shift increases step size.
+  - Home sets min.
+  - End sets max.
+- Use `role="separator"` and ARIA value metadata.
+- Width state resets on reload.
+- Hidden or disabled below 1180px.
+
+Sizing:
+
+- Hit target width: 14px.
+- No heavy visible bar required; cursor and focus state are enough.
+- Focus-visible outline must be clear.
+
+### `StatusChip`
+
+Purpose:
+
+- Compact state indicator used in top bar, viewer header, and state panels.
+
+Tones:
+
+- neutral
+- processing
+- ready
+- warning
+- failed
+- locked
+
+Sizing:
+
+- Min height: 26px.
+- Padding: 5px 11px.
+- Dot: 6px.
+- Font: 12px, weight 700.
+
+### `StatePanel`
+
+Purpose:
+
+- Unified non-ready state presentation.
+
+Sizing:
+
+- Width: min(560px, 100%).
+- Padding: 32px desktop, 24px tablet, 20px mobile.
+- Radius: 12px.
+- Actions gap: 10px.
+
+Behavior:
+
+- Shows Retry only when `retryable`.
+- Retry button disabled while retrying.
+- Copy and Back available where useful.
+
+## Exact Interaction Behavior
+
+Loading:
+
+- On mount, compute URL via `chainUrlForCurrentLocation`.
+- Set `shareId` if route path matches `/shares/:shareId`.
+- Fetch chain.
+- On success:
+  - Set chain.
+  - Restore active node/file from hash if valid.
+  - Clear load errors and share status.
+- On failure:
+  - Clear chain.
+  - Normalize error into chain status and message.
+  - If shareId exists, fetch A memory-status as fallback.
+
+Polling:
+
+- If no chain is loaded and current viewer state has `polling=true`, wait 5000ms then call `loadLatest({ showLoading: false })`.
+- Do not show full-page loading flashes during polling refreshes.
+
+Retry:
+
+- Available only when share status says failed/unavailable and retryable.
+- Clicking Retry:
+  - Clears action error.
+  - Sets retrying.
+  - Calls A retry endpoint.
+  - Updates share status from response if present.
+  - Calls `loadLatest({ showLoading: false })`.
+  - On failure, shows inline error and attempts one memory-status refresh.
+
+Continue:
+
+- Available only in share mode, not sample/demo mode.
+- Each node has its own Continue button.
+- Payload uses `upToTurn = node.round`.
+- While running:
+  - Only that round's Continue button shows "Continuing..." and is disabled.
+  - Other controls remain usable unless implementation chooses to prevent duplicate continues globally.
+- On success:
+  - Navigate to Cowork A URL built from returned `profileId`, `sessionId`, and optional `projectId`.
+- On failure:
+  - Show inline action alert near the timeline header.
+
+Back:
+
+- Use trusted Cowork return URL behavior.
+- Accept only same-origin/current Cowork origin targets.
+- Fall back to Cowork base origin.
+
+Copy:
+
+- Copy canonical URL with pathname `/shares/:shareId` and current query string.
+- Do not include hash unless existing helper already does; canonical share link should be stable.
+- Show temporary copied/failed feedback in button label.
+
+Hash routing:
+
+- Valid `round` opens that node.
+- Valid `file` opens that registered file.
+- If file is valid but round is absent, open file preview from overview without raw conversation.
+- If round is invalid, clear active node.
+- If file is invalid, clear active file.
+- Hash changes after initial load must resync visible state.
+
+File preview security:
+
+- Never use `file://`.
+- Never fetch arbitrary user-entered paths.
+- Always use existing file URL helpers that target:
+  - Share mode: `/api/chains/by-session/:shareId/files?path=<encoded registered path>`.
+  - Live chain mode: `/api/chains/:chainId/files?path=<encoded registered path>`.
+  - Demo mode: sample public files only.
+
+Markdown:
+
+- Render Markdown without raw HTML execution.
+- Long code/pre blocks scroll horizontally within the preview, not the page.
+
+HTML:
+
+- Always render in `<iframe sandbox="">`.
+- Do not allow scripts, forms, same-origin, or top navigation.
+
+## Empty, Loading, Error, and Disabled States
+
+Empty chain:
+
+- In ready workspace, if `nodes.length === 0`, show a quiet empty state inside timeline shell:
+  - "No Memory Chain nodes are available yet."
+- Do not show fake cards.
+
+Empty file section:
+
+- Text: "No files in this section."
+- Use muted color.
+- Preserve section height enough to avoid layout jump.
+
+No registered files in overview:
+
+- Text: "No files are registered in this chain."
+- Show referenced/generated totals as `0 referenced`, `0 generated`.
+
+Loading chain:
+
+- State panel with neutral or processing tone.
+- Title: "Loading Memory Chain"
+- Description: "Checking the latest protected snapshot."
+
+Processing:
+
+- State panel with processing tone.
+- Show status chip.
+- Show subtle pulsing/progress dot; animation must respect reduced-motion.
+- Poll without page flashing.
+
+Failed:
+
+- State panel with failed tone.
+- Title should distinguish publish failure vs generation failure if known.
+- Show Retry if allowed.
+
+Unavailable:
+
+- State panel with warning/failed tone.
+- Explain that Memory Chain integration is unavailable or not configured.
+- Show Retry if allowed by A status.
+
+Missing:
+
+- State panel with warning/neutral tone.
+- Avoid "failed" language.
+- Explain that the protected share or generated chain was not found.
+
+Unauthorized:
+
+- State panel with locked tone.
+- Text should say the user is not signed in or lacks access.
+- Do not expose chain metadata or file paths.
+
+Disabled buttons:
+
+- Disabled Continue: label "Continuing..."; cursor wait; opacity about 0.65.
+- Disabled Previous/Next: preserve size, muted, no hover lift.
+- Retry disabled while retrying: label "Retrying..." if practical.
+
+File preview loading:
+
+- Message: "Loading preview..."
+- Keep panel header and metadata visible.
+
+File preview errors:
+
+- 401/403: "You do not have access to preview this registered file."
+- 404: "This registered file is unavailable."
+- 413: "This file is too large to preview."
+- Other: "Could not load this preview."
+
+Unsupported file:
+
+- "Preview is not available for this file type."
+- Do not imply the file is missing.
+
+## Responsive Behavior
+
+Breakpoints:
+
+- Wide desktop: 1280px and above.
+- Compact desktop/tablet: 1024px to 1279px.
+- Mobile/narrow: below 1024px.
+- Resize handles hidden below 1180px.
+- Extra-small mobile tightening below 520px.
+
+Wide desktop:
+
+- Overview workspace padding: 48px 64px 64px.
+- Overview grid: timeline + 336px inspector, 24px gap.
+- Inspector sticky.
+- Conversation/file modes use horizontal multi-panel layout.
+
+1024px to 1279px:
+
+- Overview padding: about 32px.
+- Inspector width: about 320px.
+- Gap: 20px.
+- Ensure no horizontal overflow.
+- Snapshot stats remain contained.
+
+Below 1024px:
+
+- Overview mode switches to normal block flow:
+  - Timeline first.
+  - Inspector below timeline.
+  - No overlapping grid columns.
+- Conversation and file panels may stack or behave like full-width drawers depending current CSS structure.
+- All panels must remain reachable by vertical scrolling.
+- No document/body horizontal overflow.
+
+Below 768px:
+
+- Top bar may wrap into two rows or compress metadata; Back and Copy remain accessible.
+- Timeline cards use full width.
+- Card footer buttons wrap below text if needed.
+- File chips wrap and truncate long filenames.
+- Panel headers stack: title/subtitle above actions.
+- File metadata strip stacks label above code path.
+
+Below 520px:
+
+- Workspace padding: 12px to 16px.
+- State panel padding: 20px.
+- Overview metrics collapse to one column if three columns would overflow.
+- Buttons should maintain at least 36px height and not clip text.
+- Long tokens, paths, hashes, and filenames must use `overflow-wrap: anywhere` or ellipsis in constrained rows.
+
+Scroll behavior:
+
+- Only meaningful content areas scroll.
+- Avoid a stray scrollbar between timeline and inspector.
+- Body/document must not scroll horizontally at any tested viewport.
+- Last visible content should have at least 48px bottom spacing.
+
+## Spacing and Sizing Recommendations
+
+Global:
+
+- Top bar height: 56px.
+- Workspace gap: 18px in panel modes, 24px in overview desktop mode.
+- Workspace padding:
+  - Wide overview: 48px top, 64px sides, 64px bottom.
+  - Panel modes: 18px all sides.
+  - Tablet: 24px to 32px.
+  - Mobile: 12px to 16px.
+- Card/panel radius: 8px default, 12px for large state panels if existing token is used.
+- Card padding: 16px.
+- Panel header padding: 14px to 16px.
+- Button height: 36px.
+- Icon button hit target: 32px minimum, preferably 36px.
+
+Timeline:
+
+- Rail gutter: 44px to 56px.
+- Node marker: 28px to 32px.
+- Card gap: 16px to 18px.
+- Timeline bottom padding: 48px minimum.
+
+Overview inspector:
+
+- Default width: 336px.
+- Resizable min/max: 300px/520px.
+- Card gap: 16px.
+- Primary snapshot card min height: 236px.
+- Metric box height: 76px.
+
+Conversation:
+
+- Conversation-only panel default: 760px.
+- Conversation-only min/max: 520px/1040px.
+- File-mode conversation default: 520px.
+- File-mode conversation min/max: 420px/760px.
+
+File preview:
+
+- Default width: 560px.
+- Min/max: 420px/840px.
+- Metadata strip gap: 8px.
+- Code/path line height: 18px to 20px.
+
+Text:
+
+- Top bar brand: 17px.
+- H1 in viewer header: 28px to 32px.
+- Panel title: 14px to 16px, weight 650/700.
+- Card title: 16px to 18px.
+- Body: 14px to 15px.
+- Metadata: 12px to 13px.
+- Monospace paths/hashes: 11px to 13px.
+
+## Existing Files and Components to Reuse
+
+Reuse and extend these files/components rather than replacing the app:
+
+- `frontend/src/App.tsx`
+  - Existing viewer state machine, top-level layout, hash handling, overview panel, retry/copy/continue handlers, panel width state.
+- `frontend/src/components/Timeline.tsx`
+  - Existing node mapping and active/continue props.
+- `frontend/src/components/NodeCard.tsx`
+  - Existing card activation, summary truncation, file badge, Continue button.
+- `frontend/src/components/RawChatPanel.tsx`
+  - Existing raw user/assistant display, file sections, previous/next/close actions.
+- `frontend/src/components/FilePreviewPanel.tsx`
+  - Existing preview type handling, sandboxed HTML iframe, registered path metadata, error mapping.
+- `frontend/src/components/ResizeHandle.tsx`
+  - Existing desktop resize interaction and keyboard support.
+- `frontend/src/components/icons.tsx`
+  - Existing node/accent icon helpers.
+- `frontend/src/lib/chain.ts`
+  - Existing chain loading, share route detection, error normalization.
+- `frontend/src/lib/cowork.ts`
+  - Existing Continue, memory-status, retry, copy/back URL helpers.
+- `frontend/src/lib/files.ts`
+  - Existing file kind and file URL routing.
+- `frontend/src/lib/mentions.ts`
+  - Existing `@file:<id>` display resolution.
+- `frontend/src/lib/markdown.tsx`
+  - Existing Markdown renderer.
+- `frontend/src/theme.css`
+  - Existing design tokens and all layout/component CSS. Extend this; do not replace wholesale.
+- `frontend/public/sample-chain.json`
+  - Demo data for visual testing and local development.
+
+## Files Likely Affected During Implementation
+
+Expected frontend files:
+
+- `frontend/src/theme.css`
+  - Main styling changes: tokens, spacing, responsive rules, states, panel polish.
+- `frontend/src/App.tsx`
+  - Minor layout/class additions, state copy, overview content, state panel copy.
+- `frontend/src/components/NodeCard.tsx`
+  - Button labeling, summary/card structure, badges, accessible labels if needed.
+- `frontend/src/components/RawChatPanel.tsx`
+  - Header/actions, OS-style close button, file section polish.
+- `frontend/src/components/FilePreviewPanel.tsx`
+  - Header/meta/preview state polish.
+- `frontend/src/components/icons.tsx`
+  - Only if replacing custom SVGs with existing local icons or adding small semantic glyphs.
+- `frontend/src/components/ResizeHandle.tsx`
+  - Only if resize affordance or accessibility needs tuning.
+- `frontend/src/lib/cowork.ts`
+  - Only copy strings/helpers if necessary; do not alter endpoint semantics.
+- `frontend/src/lib/chain.ts`
+  - Only state-message copy if necessary; do not alter loading precedence.
+
+Expected test/contract files:
+
+- `tests/test_frontend_contract.py`
+  - Update static contract checks if class names, copy, or required UI hooks change.
+
+Optional docs/progress:
+
+- Project progress notes may be updated by the implementer, but this handoff does not require that.
+
+Do not touch:
+
+- Backend API implementation unless a separate backend issue explicitly authorizes it.
+- Parser, chain builder, summarizer, store, file service, fork tracker, or Cowork A.
+- A/B route semantics, status enums, schema fields, auth behavior, or mounted file layout.
+
+## Out-of-Scope Items
+
+- New backend APIs.
+- Changes to JSONL schema, chain schema, `assistant_summary` contract, status enums, or file ref model.
+- Writing to Cowork DB from Memory Chain B.
+- Reading Cowork A live source Project files from Memory Chain B.
+- Direct file browsing outside registered chain file paths.
+- Changing Nginx auth behavior.
+- Choosing target Project in B.
+- New business features beyond viewer UI polish.
+- Dark mode unless already supported cleanly by existing tokens.
+- Landing pages, marketing hero sections, or decorative visual-only scenes.
+- Replacing React/Vite architecture.
+- P5-style structural refactor or component directory migration.
+
+## Acceptance Criteria
+
+Build and contract:
+
+- `cd frontend && npm run build` passes.
+- Existing frontend contract tests pass or are updated intentionally for equivalent UI guarantees.
+- No backend/API/schema/auth changes are introduced.
+- File preview still uses registered file service endpoints only.
+- HTML preview remains sandboxed.
+- Continue still calls same-origin Cowork A endpoint and redirects using A response.
+- Loading order remains `latest -> status -> memory-status`.
+
+Visual and UX:
+
+- Ready overview clearly communicates protected read-only snapshot.
+- Timeline cards are scan-friendly and assistant summaries are visually capped to 50 characters.
+- Raw conversation panel shows full assistant response and registered file sections.
+- File preview panel clearly shows file kind, media type, registered path, and scope note.
+- Processing, ready/generated, failed, unavailable, missing, and unauthorized states are visually distinguishable.
+- Retry, Copy link, Back, Continue, Previous, Next, Close, and file selection have clear visual states.
+- Empty/loading/error/disabled states are consistent across panels.
+- Focus states are visible for buttons, cards, chips, resize handles, and links.
+- Keyboard activation works for node cards and resize handles.
+
+Responsive:
+
+- No horizontal overflow at 1524x920, 1440x900, 1280x800, 1024x768, 768x900, and 390x844.
+- Overview inspector does not overlap timeline below 1024px.
+- No stray vertical scrollbar appears between timeline and inspector in overview mode.
+- Protected snapshot metrics remain inside their card at desktop/tablet/mobile widths.
+- Long paths, hashes, file names, and `@file` tokens do not break layout.
+- Last content in every scrollable area has comfortable bottom spacing.
+
+Suggested manual verification:
+
+- Open demo root.
+- Open a round hash, e.g. `#round=node-0001`.
+- Open a file hash, e.g. `#round=node-0004&file=%2Ffiles%2Fdashboard.html`.
+- Open file-only overview hash, e.g. `#file=%2Ffiles%2Fshenzhen-day-trip.md`.
+- Try invalid hash and confirm fallback to overview.
+- Click Previous/Next.
+- Close file preview.
+- Close raw conversation.
+- Click Copy link.
+- In share mode, click Continue and confirm disabled/continuing state.
+- Simulate 401, 403, 404, 413, failed, unavailable, pending, and generating responses if test harness allows.
+
+## Open Questions
+
+- Should the top bar show only Ready in generated state, or should it also expose detailed A/B memory status in secondary metadata? Current issue direction says only keep Ready status in the top menu bar, so detailed status should stay in state panels or inspector copy.
+- Should Continue appear only on each round card, or should the raw conversation panel also include a local Continue action for the active round? Current improvement notes request individual Continue per round and prompt-intake exploration, but prompt intake is a new feature and should remain out of scope unless separately approved.
+- Should round category labels such as "review", "resolved", or subject tags be displayed now? The current schema does not include these fields. Do not invent editable labels without a contract change.
+- Should the Memory Chain title navigate to a Memory Chain landing page? There is no defined B landing page in the current contract. If implemented visually, it should fall back to the safe viewer root or Cowork origin only after product confirmation.
+- Should close controls use literal `x` text or an icon component? The desired visual is OS-style; either is acceptable if the hit target and accessible label are correct.

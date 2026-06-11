@@ -3,13 +3,17 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Memory Chain Share Viewer API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: chains
+    description: Memory chain operations
+  - name: shares
+    description: Share operations
 paths:
   /healthz:
     get:
@@ -24,6 +28,108 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /chains/by-session/{shareId}/latest:
+    get:
+      operationId: getChainLatest
+      tags: [chains]
+      summary: Get latest chain for a share
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Chain data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChainData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+  /shares/{shareId}/status:
+    get:
+      operationId: getShareStatus
+      tags: [shares]
+      summary: Get share status from Memory Chain B
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Share status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShareStatus"
+  /shares/{shareId}/memory-status:
+    get:
+      operationId: getMemoryStatus
+      tags: [shares]
+      summary: Get memory status from Cowork A
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Memory status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryStatus"
+  /shares/{shareId}/continue:
+    post:
+      operationId: continueShare
+      tags: [shares]
+      summary: Continue from a specific round in Cowork A
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContinueInput"
+      responses:
+        "200":
+          description: Continue result with redirect URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContinueResult"
+  /shares/{shareId}/retry:
+    post:
+      operationId: retryShare
+      tags: [shares]
+      summary: Retry Memory Chain generation
+      parameters:
+        - name: shareId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Retry triggered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetryResult"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +139,162 @@ components:
           type: string
       required:
         - status
-
+    ApiError:
+      type: object
+      properties:
+        error:
+          type: string
+        detail:
+          type: ["string", "null"]
+      required:
+        - error
+    ChainNode:
+      type: object
+      properties:
+        id:
+          type: string
+        round:
+          type: integer
+        user_question:
+          type: string
+        assistant_response:
+          type: string
+        assistant_summary:
+          type: string
+        referenced_files:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegisteredFile"
+        generated_files:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegisteredFile"
+      required:
+        - id
+        - round
+        - user_question
+        - assistant_response
+        - assistant_summary
+        - referenced_files
+        - generated_files
+    RegisteredFile:
+      type: object
+      properties:
+        id:
+          type: string
+        path:
+          type: string
+        name:
+          type: string
+        media_type:
+          type: string
+        kind:
+          type: string
+      required:
+        - id
+        - path
+        - name
+        - media_type
+        - kind
+    ChainData:
+      type: object
+      properties:
+        chain_id:
+          type: string
+        session_id:
+          type: string
+        share_id:
+          type: ["string", "null"]
+        generated_at:
+          type: string
+        workspace:
+          type: ["string", "null"]
+        source_hash:
+          type: string
+        round_count:
+          type: integer
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChainNode"
+        session_points:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionPoint"
+        all_files:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegisteredFile"
+      required:
+        - chain_id
+        - session_id
+        - generated_at
+        - source_hash
+        - round_count
+        - nodes
+        - session_points
+        - all_files
+    SessionPoint:
+      type: object
+      properties:
+        label:
+          type: string
+        text:
+          type: string
+      required:
+        - label
+        - text
+    ShareStatus:
+      type: object
+      properties:
+        status:
+          type: string
+        retryable:
+          type: boolean
+        detail:
+          type: ["string", "null"]
+      required:
+        - status
+        - retryable
+    MemoryStatus:
+      type: object
+      properties:
+        status:
+          type: string
+        retryable:
+          type: boolean
+        detail:
+          type: ["string", "null"]
+      required:
+        - status
+        - retryable
+    ContinueInput:
+      type: object
+      properties:
+        upToTurn:
+          type: integer
+      required:
+        - upToTurn
+    ContinueResult:
+      type: object
+      properties:
+        profileId:
+          type: string
+        sessionId:
+          type: string
+        projectId:
+          type: ["string", "null"]
+        url:
+          type: ["string", "null"]
+      required:
+        - profileId
+        - sessionId
+    RetryResult:
+      type: object
+      properties:
+        status:
+          type: string
+        detail:
+          type: ["string", "null"]
+      required:
+        - status

@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Memory Chain Share Viewer"
+version = "1.0.0"
+id = "artifacts/memory-chain"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 20363
+
+[services.development]
+run = "pnpm --filter @workspace/memory-chain run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/memory-chain", "run", "build" ]
+publicDir = "artifacts/memory-chain/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "20363"
+BASE_PATH = "/"
